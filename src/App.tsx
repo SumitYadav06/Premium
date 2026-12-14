@@ -17,7 +17,6 @@ import { isBackgroundDownloadAvailable, requestNotificationPermission } from './
 import { scheduleDailyNotification } from './services/dailyNotification';
 import { ForceUpdateBlocker } from './components/ForceUpdateBlocker';
 import { InternetGate } from './components/InternetGate';
-import { fetchReleaseApps } from './services/githubApps';
 import { Navbar } from './components/Navbar';
 import { BannerSlider } from './components/BannerSlider';
 import { CategoryPills } from './components/CategoryPills';
@@ -32,7 +31,6 @@ const DownloadManagerDrawer = React.lazy(() => import('./components/DownloadMana
 const BookmarksDrawer = React.lazy(() => import('./components/BookmarksDrawer').then((m) => ({ default: m.BookmarksDrawer })));
 const InstallGuideModal = React.lazy(() => import('./components/InstallGuideModal').then((m) => ({ default: m.InstallGuideModal })));
 const OwnerModal = React.lazy(() => import('./components/OwnerModal').then((m) => ({ default: m.OwnerModal })));
-const AdminModal = React.lazy(() => import('./components/AdminModal').then((m) => ({ default: m.AdminModal })));
 const RequestAppModal = React.lazy(() => import('./components/RequestAppModal').then((m) => ({ default: m.RequestAppModal })));
 const WebApkPromptModal = React.lazy(() => import('./components/WebApkPromptModal').then((m) => ({ default: m.WebApkPromptModal })));
 
@@ -366,7 +364,6 @@ export default function App() {
   const [isBookmarksOpen, setIsBookmarksOpen] = useState(false);
   const [isInstallGuideOpen, setIsInstallGuideOpen] = useState(false);
   const [isOwnerModalOpen, setIsOwnerModalOpen] = useState(false);
-  const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [isRequestOpen, setIsRequestOpen] = useState(false);
   // WEB GATE (2026-11-27): web visitor ne Download dabaya — APK-install prompt.
   // Sirf tap par khulta hai, page load par kabhi nahi; APK shell me kabhi nahi.
@@ -390,9 +387,6 @@ export default function App() {
 
   const isOwnerModalOpenRef = React.useRef(isOwnerModalOpen);
   isOwnerModalOpenRef.current = isOwnerModalOpen;
-
-  const isAdminOpenRef = React.useRef(isAdminOpen);
-  isAdminOpenRef.current = isAdminOpen;
 
   const isRequestOpenRef = React.useRef(isRequestOpen);
   isRequestOpenRef.current = isRequestOpen;
@@ -502,22 +496,6 @@ export default function App() {
     }
   };
 
-  const openAdmin = () => {
-    setIsAdminOpen(true);
-    try {
-      window.history.pushState({ view: 'admin' }, '');
-    } catch (e) {}
-  };
-
-  const closeAdmin = () => {
-    setIsAdminOpen(false);
-    if (window.history.state?.view === 'admin') {
-      try {
-        window.history.back();
-      } catch (e) {}
-    }
-  };
-
   const openRequest = () => {
     setIsRequestOpen(true);
     try {
@@ -586,7 +564,6 @@ export default function App() {
     const handlePopState = (event: PopStateEvent) => {
       // Check if any sub-modal or detail view is currently open
       const hasOpenViews =
-        isAdminOpenRef.current ||
         isRequestOpenRef.current ||
         isInstallGuideOpenRef.current ||
         isOwnerModalOpenRef.current ||
@@ -597,9 +574,7 @@ export default function App() {
 
       if (hasOpenViews) {
         // Ek Back = sirf EK step: sabse upar wala view band karo
-        if (isAdminOpenRef.current) {
-          setIsAdminOpen(false);
-        } else if (isRequestOpenRef.current) {
+        if (isRequestOpenRef.current) {
           setIsRequestOpen(false);
         } else if (isInstallGuideOpenRef.current) {
           setIsInstallGuideOpen(false);
@@ -703,7 +678,6 @@ export default function App() {
   useEffect(() => {
     let startY: number | null = null;
     const anyOverlayOpen = () =>
-      isAdminOpenRef.current ||
       isRequestOpenRef.current ||
       isOwnerModalOpenRef.current ||
       isBookmarksOpenRef.current ||
@@ -745,35 +719,6 @@ export default function App() {
       window.removeEventListener('touchcancel', onEnd);
     };
   }, []);
-
-  // GitHub Releases se auto-listed apps — owner saare APK wahi upload karta hai,
-  // store khud unhe utha kar list kar deta hai (10 min cache, service ke andar)
-  const [releaseApps, setReleaseApps] = useState<AppItem[]>([]);
-  useEffect(() => {
-    let alive = true;
-    fetchReleaseApps()
-      .then((list) => {
-        if (alive) setReleaseApps(list);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  // Release apps jo owner ne Admin Panel se is phone par hide kar diye
-  const [hiddenLinks, setHiddenLinks] = useState<string[]>(() => {
-    try {
-      return JSON.parse(localStorage.getItem('premium_store_hidden_links') || '[]');
-    } catch {
-      return [];
-    }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem('premium_store_hidden_links', JSON.stringify(hiddenLinks));
-    } catch (e) {}
-  }, [hiddenLinks]);
 
   // Safe Apps Array: SIRF Firebase apps (Admin Panel wale).
   // GitHub Release wale apps jo Admin me nahi hain (jaise Worms Zone,
@@ -1540,20 +1485,6 @@ export default function App() {
       <OwnerModal
         isOpen={isOwnerModalOpen}
         onClose={closeOwnerModal}
-        theme={theme}
-      />
-
-      {/* Admin Panel — apps add/edit/delete, PIN se khulta hai */}
-      <AdminModal
-        isOpen={isAdminOpen}
-        onClose={closeAdmin}
-        apps={safeAppsList}
-        releaseIds={releaseApps.map((a) => a.id)}
-        hiddenApps={releaseApps.filter((a) => hiddenLinks.includes(a.link))}
-        onHideRelease={(app) =>
-          setHiddenLinks((prev) => (prev.includes(app.link) ? prev : [...prev, app.link]))
-        }
-        onUnhideRelease={(app) => setHiddenLinks((prev) => prev.filter((l) => l !== app.link))}
         theme={theme}
       />
 

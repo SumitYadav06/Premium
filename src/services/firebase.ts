@@ -1,9 +1,10 @@
 import type { FirebaseApp } from 'firebase/app';
 import type { Database } from 'firebase/database';
-import type { Auth, User } from 'firebase/auth';
-import { AppItem, AppStats, ReviewItem, StoreStatus } from '../types';
+import { AppItem, AppStats, ReviewItem } from '../types';
 
-// Encrypted keys from user app
+// Firebase config — ye public pehchan hai (project ka pata), password nahi.
+// Asli suraksha Firebase Rules se hai: store sirf padh sakta hai, badlav
+// sirf Admin password wale ko hota hai. Is file me koi secret nahi hai.
 const _k = [
   "QUl6YVN5QWNObmx3RWZFUG55NnJTY3RMYVJET3N3ZlBlU05nR3NZ",
   "cHJlbWl1bS1zdG9yZS0yNDg4MC5maXJlYmFzZWFwcC5jb20=",
@@ -19,16 +20,15 @@ const dc = (v: string) => {
   }
 };
 
-// Firebase LAZY load: firebase/app + database + auth (~338 kB, 72 kB gzip)
-// pehle paint se pehle NAHI aate. Pehla bundle ab sirf app + React +
-// motion hai; Firebase pehli zaroorat par (subscribe / tap) background
-// me load hota hai. Isse store pehli baar turant khulta hai.
+// Firebase LAZY load: firebase/app + database pehle paint se pehle NAHI
+// aate. Pehla bundle ab sirf app + React + motion hai; Firebase pehli
+// zaroorat par (subscribe / tap) background me load hota hai. Isse store
+// pehli baar turant khulta hai. Store me login/auth hai hi nahi — apps
+// add/edit sirf alag Admin app se hota hai.
 interface FbHandles {
   app: FirebaseApp;
   db: Database;
-  auth: Auth;
   dbFns: typeof import('firebase/database');
-  authFns: typeof import('firebase/auth');
 }
 
 let fbPromise: Promise<FbHandles | null> | null = null;
@@ -39,7 +39,6 @@ function ensureFirebase(): Promise<FbHandles | null> {
     try {
       const appMod = await import('firebase/app');
       const dbMod = await import('firebase/database');
-      const authMod = await import('firebase/auth');
       const firebaseConfig = {
         apiKey: dc(_k[0]),
         authDomain: dc(_k[1]),
@@ -52,11 +51,8 @@ function ensureFirebase(): Promise<FbHandles | null> {
       const handles: FbHandles = {
         app,
         db: dbMod.getDatabase(app),
-        auth: authMod.getAuth(app),
-        dbFns: dbMod,
-        authFns: authMod
+        dbFns: dbMod
       };
-      cachedAuth = handles.auth;
       return handles;
     } catch (e) {
       console.warn('Firebase initialization skipped/fallback enabled:', e);
@@ -66,61 +62,7 @@ function ensureFirebase(): Promise<FbHandles | null> {
   return fbPromise;
 }
 
-// Admin sign-in ke liye auth handle — lazy, isliye sync getter null de
-// sakta hai jab tak Firebase load na hua ho (AdminModal lazy chunk hai,
-// uske khulne tak Firebase hamesha load ho chuka hota hai).
-let cachedAuth: Auth | null = null;
 
-/** Sirf ye Google account Admin hai — Rules me bhi yahi email check hota hai. */
-export const ADMIN_EMAIL = 'a1mausy06@gmail.com';
-
-/** Admin Google sign-in — Admin Panel kholne ke liye. Sirf ADMIN_EMAIL wala account chalega. */
-export async function signInAdminWithGoogle(): Promise<boolean> {
-  const fb = await ensureFirebase();
-  if (!fb) return false;
-  const auth = fb.auth;
-  try {
-    const provider = new fb.authFns.GoogleAuthProvider();
-    const result = await fb.authFns.signInWithPopup(auth, provider);
-    if (result.user?.email === ADMIN_EMAIL) return true;
-    // Galat Google account se sign-in hua — turant sign-out karo.
-    await fb.authFns.signOut(auth).catch(() => {});
-    return false;
-  } catch (e) {
-    console.warn('Admin Google sign-in failed:', e);
-    return false;
-  }
-}
-
-export function getAdminUser(): User | null {
-  return cachedAuth?.currentUser || null;
-}
-
-export function isAdminSignedIn(): boolean {
-  return getAdminUser()?.email === ADMIN_EMAIL;
-}
-
-export function onAdminAuthChange(cb: (user: User | null) => void): () => void {
-  let cancelled = false;
-  let unsub: (() => void) | null = null;
-  void ensureFirebase().then((fb) => {
-    if (cancelled || !fb) {
-      if (!cancelled && !fb) cb(null);
-      return;
-    }
-    unsub = fb.authFns.onAuthStateChanged(fb.auth, cb);
-  });
-  return () => {
-    cancelled = true;
-    if (unsub) unsub();
-  };
-}
-
-export async function signOutAdmin(): Promise<void> {
-  const fb = await ensureFirebase();
-  if (!fb) return;
-  await fb.authFns.signOut(fb.auth).catch(() => {});
-}
 
 export function getAppKey(appNameOrId: string): string {
   if (!appNameOrId) return '';
@@ -399,75 +341,6 @@ export async function addAppReview(appNameOrId: string, review: { user: string; 
   }
 }
 
-export async function saveAppToStore(appItem: AppItem): Promise<boolean> {
-  if (!appItem.name) return false;
-  // Admin-only: bina Admin Google sign-in ke Firebase me save nahi hoga.
-  if (!isAdminSignedIn()) return false;
-  const appId = appItem.id || `app_${Date.now()}`;
-  const appToSave: AppItem = {
-    ...appItem,
-    id: appId,
-    downloads: appItem.downloads || 1200,
-    rating: appItem.rating || 4.9
-  };
-
-  const h = await dbHandles();
-  if (h) {
-    const { db, ref, set } = h;
-    try {
-      const appRef = ref(db, `apps_list/${appId}`);
-      await set(appRef, appToSave);
-      return true;
-    } catch (e) {
-      console.warn("Firebase save app failed:", e);
-    }
-  }
-
-  // Local fallback
-  try {
-    const localApps = JSON.parse(localStorage.getItem('premium_store_custom_apps') || '[]');
-    const existingIndex = localApps.findIndex((a: AppItem) => a.id === appId || a.name === appToSave.name);
-    if (existingIndex >= 0) {
-      localApps[existingIndex] = appToSave;
-    } else {
-      localApps.unshift(appToSave);
-    }
-    localStorage.setItem('premium_store_custom_apps', JSON.stringify(localApps));
-    return true;
-  } catch (e) {
-    console.error("Local save app error:", e);
-    return false;
-  }
-}
-
-export async function deleteAppFromStore(appIdOrName: string): Promise<boolean> {
-  if (!appIdOrName) return false;
-  // Admin-only: bina Admin Google sign-in ke Firebase se delete nahi hoga.
-  if (!isAdminSignedIn()) return false;
-
-  const h = await dbHandles();
-  if (h) {
-    const { db, ref, set } = h;
-    try {
-      const appRef = ref(db, `apps_list/${appIdOrName}`);
-      await set(appRef, null);
-    } catch (e) {
-      console.warn("Firebase delete app error:", e);
-    }
-  }
-
-  // Local fallback
-  try {
-    const localApps = JSON.parse(localStorage.getItem('premium_store_custom_apps') || '[]');
-    const filtered = localApps.filter((a: AppItem) => a.id !== appIdOrName && a.name !== appIdOrName);
-    localStorage.setItem('premium_store_custom_apps', JSON.stringify(filtered));
-    return true;
-  } catch (e) {
-    console.error("Local delete app error:", e);
-    return false;
-  }
-}
-
 export async function submitAppRequest(request: {
   appName: string;
   category?: string;
@@ -543,92 +416,3 @@ export async function submitBrokenLinkReport(report: {
   }
 }
 
-
-/** Admin save — purane saveAppToStore se alag, ye sach batata hai ki save kahan hua:
- *  'firebase' = server par gaya (sabko dikhega), 'local' = sirf is phone par, false = fail */
-export async function saveAppStrict(appItem: AppItem): Promise<'firebase' | 'local' | false> {
-  if (!appItem.name) return false;
-  // Admin-only: bina Admin Google sign-in ke Firebase me save nahi hoga.
-  if (!isAdminSignedIn()) return false;
-  const appId = appItem.id || `app_${Date.now()}`;
-  const appToSave: AppItem = {
-    ...appItem,
-    id: appId,
-    downloads: appItem.downloads || 0,
-    rating: appItem.rating || 4.8
-  };
-
-  const h = await dbHandles();
-  if (h) {
-    const { db, ref, set } = h;
-    try {
-      const appRef = ref(db, `apps_list/${appId}`);
-      await set(appRef, appToSave);
-      return 'firebase';
-    } catch (e) {
-      console.warn('Firebase strict save failed:', e);
-    }
-  }
-
-  try {
-    const localApps = JSON.parse(localStorage.getItem('premium_store_custom_apps') || '[]');
-    const idx = localApps.findIndex((a: AppItem) => a.id === appId);
-    if (idx >= 0) localApps[idx] = appToSave;
-    else localApps.unshift(appToSave);
-    localStorage.setItem('premium_store_custom_apps', JSON.stringify(localApps));
-    return 'local';
-  } catch (e) {
-    return false;
-  }
-}
-
-/** Admin PIN (SHA-256 hash bankar Firebase admin_config me rehta hai) */
-export async function sha256Hex(text: string): Promise<string> {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(buf))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-export async function getAdminPinHash(): Promise<string | null> {
-  const h = await dbHandles();
-  if (!h) return null;
-  const { db, ref, get } = h;
-  try {
-    const snap = await get(ref(db, 'admin_config/pinHash'));
-    const v = snap.val();
-    return typeof v === 'string' && v ? v : null;
-  } catch (e) {
-    return null;
-  }
-}
-
-export async function setAdminPinHash(hash: string): Promise<boolean> {
-  // Admin-only: bina Admin Google sign-in ke PIN hash nahi badlega.
-  if (!isAdminSignedIn()) return false;
-  const h = await dbHandles();
-  if (!h) return false;
-  const { db, ref, set } = h;
-  try {
-    await set(ref(db, 'admin_config/pinHash'), hash);
-    return true;
-  } catch (e) {
-    return false;
-  }
-}
-
-/** Kill switch / announcement — Admin Panel se store_status badalna */
-export async function setStoreStatus(status: StoreStatus): Promise<boolean> {
-  // Admin-only: bina Admin Google sign-in ke store status nahi badlega.
-  if (!isAdminSignedIn()) return false;
-  const h = await dbHandles();
-  if (!h) return false;
-  const { db, ref, set } = h;
-  try {
-    await set(ref(db, 'store_status'), status);
-    return true;
-  } catch (e) {
-    console.error('Store status save failed:', e);
-    return false;
-  }
-}
