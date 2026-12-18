@@ -17,8 +17,10 @@
 //   the proven Dripply plugin for Capacitor 8.
 // - Placements — MAXIMUM (user, 2026-11-27 21:12 IST): interstitial at
 //   EVERY step of the journey, because paid things are free here and
-//   users will happily watch ads. No ad on cold start (App Open is gone
-//   anyway); ads start from the first user action onward.
+//   users will happily watch ads. App open par bhi ek interstitial
+//   (user, 2026-12-18): Unity ka App Open format nahi hai, isliye
+//   cold start par wahi interstitial placement ek baar show hota hai
+//   (main.tsx, once-per-cold-start guard ke saath).
 //   * Detail page open — interstitial first, detail opens on dismiss
 //     (App.tsx openAppDetail).
 //   * Download tap — interstitial first, installer modal opens on
